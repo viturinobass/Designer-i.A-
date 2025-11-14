@@ -1,0 +1,254 @@
+// This is your Prisma schema file
+// Learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===== USERS & AUTH =====
+
+enum UserRole {
+  USER
+  ADMIN
+  AGENCY
+}
+
+enum SubscriptionPlan {
+  FREE
+  BASIC
+  PRO
+  AGENCY
+}
+
+model User {
+  id            String           @id @default(uuid())
+  email         String           @unique
+  password      String
+  name          String
+  role          UserRole         @default(USER)
+  plan          SubscriptionPlan @default(FREE)
+  avatar        String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  // Relations
+  clients       Client[]
+  identities    BrandIdentity[]
+  contents      Content[]
+  calendars     Calendar[]
+  subscriptions Subscription[]
+  usageStats    UsageStats[]
+  refreshTokens RefreshToken[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+// ===== CLIENTS (Multi-client support) =====
+
+model Client {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  logo        String?
+  active      Boolean  @default(true)
+  userId      String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  identities BrandIdentity[]
+  contents   Content[]
+  calendars  Calendar[]
+
+  @@map("clients")
+}
+
+// ===== BRAND IDENTITY =====
+
+model BrandIdentity {
+  id                String   @id @default(uuid())
+  name              String
+  userId            String
+  clientId          String?
+
+  // Visual DNA
+  primaryColors     String[] // Array of hex colors
+  secondaryColors   String[] // Array of hex colors
+  typography        String?  // Main font family
+  secondaryFont     String?  // Secondary font
+  shapes            String[] // Array of shape types (circle, square, etc)
+  visualStyle       String?  // minimalist, bold, elegant, modern, etc
+  toneOfVoice       String?  // professional, casual, friendly, etc
+  logoBase64        String?  @db.Text
+  logoUrl           String?
+  brandPersonality  String[] // innovative, trustworthy, creative, etc
+  emotionTriggers   String[] // happiness, trust, excitement, etc
+
+  // Layout preferences
+  layoutPreferences Json?    // JSON with layout preferences
+
+  // Meta
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client   Client?  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  contents Content[]
+
+  @@map("brand_identities")
+}
+
+// ===== CONTENT =====
+
+enum ContentType {
+  POST
+  STORY
+  REEL
+  VIDEO
+  CAROUSEL
+}
+
+enum ContentStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+model Content {
+  id              String        @id @default(uuid())
+  userId          String
+  clientId        String?
+  identityId      String?
+
+  // Content details
+  type            ContentType
+  status          ContentStatus @default(DRAFT)
+  topic           String?
+
+  // Generated content
+  imageUrl        String?
+  imageBase64     String?       @db.Text
+  videoUrl        String?
+  legend          String?       @db.Text
+  title           String?
+  hashtags        String[]
+
+  // AI Generation data
+  prompt          String?       @db.Text
+  generatedData   Json?         // Full JSON response from generation
+  colorPalette    String[]
+  layoutUsed      Json?
+
+  // Alternatives
+  alternatives    Json?         // Array of alternative legends/titles
+
+  // Scheduling
+  scheduledFor    DateTime?
+  publishedAt     DateTime?
+
+  // Meta
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client   Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  identity BrandIdentity? @relation(fields: [identityId], references: [id], onDelete: SetNull)
+
+  @@map("contents")
+}
+
+// ===== CALENDAR =====
+
+model Calendar {
+  id          String   @id @default(uuid())
+  userId      String
+  clientId    String?
+
+  month       String   // YYYY-MM
+  year        Int
+  monthName   String   // January, February, etc
+
+  // Generated calendar data
+  posts       Json     // Array of posts with dates
+  totalPosts  Int      @default(0)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, clientId, month])
+  @@map("calendars")
+}
+
+// ===== SUBSCRIPTION & BILLING =====
+
+model Subscription {
+  id                String           @id @default(uuid())
+  userId            String
+  plan              SubscriptionPlan
+
+  // Stripe data
+  stripeCustomerId      String?
+  stripeSubscriptionId  String?
+  stripePriceId         String?
+
+  // Status
+  status            String           @default("active") // active, canceled, past_due
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  cancelAtPeriodEnd  Boolean         @default(false)
+
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+// ===== USAGE STATS =====
+
+model UsageStats {
+  id              String   @id @default(uuid())
+  userId          String
+
+  month           String   // YYYY-MM
+
+  // Usage counters
+  imagesGenerated Int      @default(0)
+  videosGenerated Int      @default(0)
+  postsGenerated  Int      @default(0)
+
+  // Limits based on plan
+  imageLimit      Int      @default(10)
+  videoLimit      Int      @default(0)
+  postLimit       Int      @default(10)
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, month])
+  @@map("usage_stats")
+}
